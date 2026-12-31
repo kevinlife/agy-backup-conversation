@@ -225,3 +225,6 @@ __marimo__/
 # Local conversation backups
 ConversationBackup/
 
+# Local test suite
+tests/
+

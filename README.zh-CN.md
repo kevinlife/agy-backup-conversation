@@ -131,12 +131,6 @@ ConversationBackup/
 
 ## 测试方法
 
-运行内置单元测试：
-
-```bash
-python3 -m unittest discover -s tests -v
-```
-
 快速端到端验证（备份到临时目录并在完成后清理）：
 
 ```bash

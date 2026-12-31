@@ -131,12 +131,6 @@ ConversationBackup/
 
 ## 測試方式
 
-執行內建單元測試：
-
-```bash
-python3 -m unittest discover -s tests -v
-```
-
 快速實機 Smoke Test（輸出至暫存目錄並於測試後清除）：
 
 ```bash

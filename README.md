@@ -131,12 +131,6 @@ ConversationBackup/
 
 ## Testing
 
-Run the built-in unit test suite:
-
-```bash
-python3 -m unittest discover -s tests -v
-```
-
 Quick end-to-end smoke test into a temporary directory:
 
 ```bash
