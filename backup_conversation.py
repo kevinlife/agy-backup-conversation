@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -236,6 +237,24 @@ def resolve_default_dest_dir() -> Path:
     if env_dest:
         return Path(env_dest).expanduser()
     return Path(__file__).resolve().parent / "ConversationBackup"
+
+
+def resolve_default_global_agents() -> Path:
+    """Resolve the global AGENTS.md path without hardcoded host paths."""
+    env_agents = os.environ.get("ANTIGRAVITY_GLOBAL_AGENTS", "").strip()
+    if env_agents:
+        return Path(env_agents).expanduser()
+
+    candidates: list[Path] = []
+    env_app_data = os.environ.get("ANTIGRAVITY_APP_DATA_DIR", "").strip()
+    if env_app_data:
+        candidates.append(Path(env_app_data).expanduser().parent / "config" / "AGENTS.md")
+    candidates.append(Path.home() / ".gemini" / "config" / "AGENTS.md")
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return candidates[0]
 
 
 DEFAULT_BRAIN_DIR = resolve_default_brain_dir()
@@ -503,6 +522,56 @@ def backup_one(
     return created
 
 
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def backup_global_agents(
+    agents_path: Path,
+    dest_dir: Path,
+    stamp: str,
+) -> tuple[str, Path | None]:
+    """Back up global AGENTS.md into <dest>/_GLOBAL/ only when SHA-256 changed."""
+    if not agents_path.is_file():
+        LOG.warning(f"找不到全域設定檔：{agents_path}，略過備份")
+        return ("missing", None)
+
+    try:
+        src_bytes = agents_path.read_bytes()
+    except OSError as exc:
+        LOG.error(f"讀取全域設定檔失敗：{agents_path}（{exc}）")
+        return ("error", None)
+
+    src_hash = _sha256_bytes(src_bytes)
+    global_dir = dest_dir / "_GLOBAL"
+    if global_dir.is_dir():
+        existing = sorted(
+            (p for p in global_dir.glob("*_AGENTS.md") if p.is_file()),
+            key=lambda p: p.name,
+            reverse=True,
+        )
+        if existing:
+            latest = existing[0]
+            try:
+                if _sha256_bytes(latest.read_bytes()) == src_hash:
+                    LOG.skip(f"全域設定 AGENTS.md 未變更（最新：{latest.name}）")
+                    return ("skipped", latest)
+            except OSError:
+                pass
+
+    try:
+        global_dir.mkdir(parents=True, exist_ok=True)
+        target_path = global_dir / f"{stamp}_AGENTS.md"
+        target_path.write_bytes(src_bytes)
+    except OSError as exc:
+        LOG.error(f"儲存全域設定檔失敗：{global_dir}（{exc}）")
+        return ("error", None)
+
+    size = target_path.stat().st_size
+    LOG.ok(f"已儲存：{target_path}（{size:,} bytes）")
+    return ("saved", target_path)
+
+
 def main(argv: list[str] | None = None) -> int:
     default_brain_dir = resolve_default_brain_dir()
     default_dest_dir = resolve_default_dest_dir()
@@ -518,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--all",
         action="store_true",
-        help="備份來源目錄下的所有對話。",
+        help="備份來源目錄下的所有對話（並於內容變更時一併備份全域 AGENTS.md）。",
     )
     parser.add_argument(
         "--list",
@@ -616,15 +685,35 @@ def main(argv: list[str] | None = None) -> int:
                 total_files += 1
                 total_bytes += size
 
-        LOG.summary(
-            "備份完成彙整",
+        global_summary_line: str | None = None
+        global_failed = False
+        if args.all:
+            agents_path = resolve_default_global_agents()
+            g_status, g_path = backup_global_agents(agents_path, args.dest, stamp)
+            if g_status == "saved" and g_path is not None:
+                g_size = g_path.stat().st_size
+                total_files += 1
+                total_bytes += g_size
+                global_summary_line = f"全域設定：已備份（{g_path.name}，{g_size:,} bytes）"
+            elif g_status == "skipped" and g_path is not None:
+                global_summary_line = f"全域設定：未變更，略過（最新：{g_path.name}）"
+            elif g_status == "missing":
+                global_summary_line = f"全域設定：找不到檔案，略過（{agents_path}）"
+            else:
+                global_summary_line = "全域設定：備份失敗"
+                global_failed = True
+
+        summary_lines = [f"對話數量：{len(targets)} 筆"]
+        if global_summary_line is not None:
+            summary_lines.append(global_summary_line)
+        summary_lines.extend(
             [
-                f"對話數量：{len(targets)} 筆",
                 f"產出檔案：{total_files} 個（合計 {total_bytes / 1024:.1f} KB）",
                 f"目標目錄：{args.dest}",
-            ],
+            ]
         )
-        return 0
+        LOG.summary("備份完成彙整", summary_lines)
+        return 1 if global_failed else 0
     finally:
         LOG.close()
 
