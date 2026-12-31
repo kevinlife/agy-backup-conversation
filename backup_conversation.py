@@ -14,85 +14,80 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-# --- Inlined RFC 5424 console logger (stderr-only, zero log files) ---
-import datetime as _sl_dt
-import socket as _sl_socket
-from typing import Any as _sl_Any, Iterable as _sl_Iterable, Mapping as _sl_Mapping
+# --- Inlined human-readable Traditional Chinese logger (stdout + optional --logfile, no RFC 5424) ---
+import datetime as _hl_dt
+from typing import Any as _hl_Any, Iterable as _hl_Iterable, Mapping as _hl_Mapping
 
-_SL_SEV_EMERG, _SL_SEV_ALERT, _SL_SEV_CRIT, _SL_SEV_ERR = 0, 1, 2, 3
-_SL_SEV_WARNING, _SL_SEV_NOTICE, _SL_SEV_INFO, _SL_SEV_DEBUG = 4, 5, 6, 7
-_SL_SEV_NAMES = {0: "EMERG", 1: "ALERT", 2: "CRIT", 3: "ERR", 4: "WARNING", 5: "NOTICE", 6: "INFO", 7: "DEBUG"}
-_SL_LEVEL_CHOICES = ("debug", "info", "notice", "warning", "error", "crit")
-_SL_LEVEL_MAP = {
-    "debug": 7, "info": 6, "notice": 5, "warning": 4, "warn": 4,
-    "error": 3, "err": 3, "crit": 2, "critical": 2, "alert": 1, "emerg": 0,
+_HL_LEVEL_ORDER = {
+    "debug": 10,
+    "info": 20,
+    "ok": 20,
+    "skip": 20,
+    "notice": 20,
+    "summary": 20,
+    "warning": 30,
+    "warn": 30,
+    "error": 40,
+    "err": 40,
+    "crit": 50,
+    "critical": 50,
 }
-_SL_PRINTUSASCII_BAD_RE = re.compile(r"[^\x21-\x7e]")
-_SL_SD_NAME_BAD_RE = re.compile(r"[^\x21-\x7e]|[=\s\]\"]")
-_SL_CTRL_NL_RE = re.compile(r"[\r\n\x00]+")
+_HL_LEVEL_CHOICES = ("debug", "info", "notice", "warning", "error", "crit")
+_HL_TAG_MAP = {
+    "debug": "[DEBUG]",
+    "info": "[INFO]",
+    "notice": "[INFO]",
+    "ok": "[OK]",
+    "skip": "[SKIP]",
+    "warning": "[WARNING]",
+    "warn": "[WARNING]",
+    "error": "[ERROR]",
+    "err": "[ERROR]",
+    "crit": "[ERROR]",
+    "critical": "[ERROR]",
+    "summary": "[SUMMARY]",
+}
+_HL_NL_RE = re.compile(r"[\r\n\x00]+")
 
 
-def _sl_parse_level(level: str | int) -> int:
-    if isinstance(level, int):
-        return max(_SL_SEV_EMERG, min(_SL_SEV_DEBUG, level))
-    key = str(level).strip().lower()
-    if key in _SL_LEVEL_MAP:
-        return _SL_LEVEL_MAP[key]
-    raise ValueError(f"Unsupported log level: {level!r}")
+def _hl_now_ts() -> str:
+    return _hl_dt.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _sl_sanitize_header_token(val: str, max_len: int) -> str:
-    cleaned = _SL_PRINTUSASCII_BAD_RE.sub("_", str(val or "").strip())
-    return cleaned[:max_len] if cleaned else "-"
+def _hl_file_stamp() -> str:
+    return _hl_dt.datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
 
 
-def _sl_escape_sd_value(val: _sl_Any) -> str:
-    return _SL_CTRL_NL_RE.sub(" ", str(val)).replace("\\", "\\\\").replace('"', '\\"').replace("]", "\\]")
-
-
-def _sl_format_sd(sd: _sl_Mapping[str, _sl_Any] | None, sd_id: str = "ctx@32473") -> str:
-    if not sd:
-        return "-"
-    safe_id = _SL_SD_NAME_BAD_RE.sub("_", str(sd_id))[:32] or "ctx@32473"
-    parts = [
-        f'{sk}="{_sl_escape_sd_value(v)}"'
-        for k, v in sd.items()
-        if v is not None and (sk := _SL_SD_NAME_BAD_RE.sub("_", str(k))[:32])
-    ]
-    return f"[{safe_id} {' '.join(parts)}]" if parts else "-"
-
-
-def _sl_format_timestamp(now: _sl_dt.datetime | None = None) -> str:
-    current = (now or _sl_dt.datetime.now().astimezone()).astimezone()
-    offset = current.strftime("%z")
-    tz_str = f"{offset[:3]}:{offset[3:]}" if len(offset) == 5 else "Z"
-    return current.strftime("%Y-%m-%dT%H:%M:%S.") + f"{current.microsecond // 1000:03d}{tz_str}"
-
-
-class SyslogLogger:
-    """Emit RFC 5424 formatted single-line logs strictly to stderr (no files)."""
+class HumanLogger:
+    """Plain-text Traditional Chinese logger mirroring stdout and optional --logfile."""
 
     def __init__(
-        self, app_name: str, *, facility: int = 16, min_level: str | int = _SL_SEV_INFO,
-        hostname: str | None = None, secrets: _sl_Iterable[str] = (), stream: _sl_Any = None,
+        self,
+        app_name: str,
+        *,
+        min_level: str = "info",
+        secrets: _hl_Iterable[str] = (),
+        stream: _hl_Any = None,
     ) -> None:
-        self.app_name = _sl_sanitize_header_token(app_name, 48)
-        self.facility = max(0, min(23, int(facility)))
-        self.min_level = _sl_parse_level(min_level)
-        if hostname is None:
-            try:
-                hostname = _sl_socket.gethostname()
-            except OSError:
-                hostname = "-"
-        self.hostname = _sl_sanitize_header_token(hostname, 255)
-        self.procid = _sl_sanitize_header_token(str(os.getpid()), 128)
+        self.app_name = str(app_name or Path(sys.argv[0]).stem or "app")
+        self.min_level = _HL_LEVEL_ORDER.get(str(min_level).strip().lower(), 20)
         self._secrets: list[str] = []
         self._stream = stream
+        self._console_enabled = True
+        self._log_file: _hl_Any = None
+        self.log_path: Path | None = None
+        self._start_stamp = _hl_file_stamp()
         for sec in secrets:
             self.register_secret(sec)
 
-    def set_level(self, level: str | int) -> None:
-        self.min_level = _sl_parse_level(level)
+    def set_level(self, level: str) -> None:
+        key = str(level).strip().lower()
+        if key not in _HL_LEVEL_ORDER:
+            raise ValueError(f"不支援的日誌等級：{level!r}")
+        self.min_level = _HL_LEVEL_ORDER[key]
+
+    def set_console_enabled(self, enabled: bool) -> None:
+        self._console_enabled = bool(enabled)
 
     def register_secret(self, secret: str | None) -> None:
         if not secret:
@@ -108,52 +103,110 @@ class SyslogLogger:
                 out = out.replace(sec, "<REDACTED>")
         return out
 
-    def format_line(self, severity: int, message: str, *, msgid: str = "-", sd: _sl_Mapping[str, _sl_Any] | None = None) -> str:
-        sev = max(_SL_SEV_EMERG, min(_SL_SEV_DEBUG, int(severity)))
-        ts = _sl_format_timestamp()
-        redacted_sd = {k: (self._redact(str(v)) if v is not None else None) for k, v in sd.items()} if sd else None
-        clean_msg = self._redact(_SL_CTRL_NL_RE.sub(" ", str(message)).strip())
-        return f"<{self.facility * 8 + sev}>1 {ts} {self.hostname} {self.app_name} {self.procid} {_sl_sanitize_header_token(msgid, 32)} {_sl_format_sd(redacted_sd)} {_SL_SEV_NAMES.get(sev, 'INFO')} {clean_msg}"
+    def _resolve_log_path(self, template: str) -> Path:
+        prog = Path(sys.argv[0]).stem or self.app_name
+        expanded = str(template).replace("{program}", prog).replace("{timestamp}", self._start_stamp)
+        return Path(expanded).expanduser()
 
-    def emit(self, severity: int, message: str, *, msgid: str = "-", sd: _sl_Mapping[str, _sl_Any] | None = None) -> None:
-        sev = max(_SL_SEV_EMERG, min(_SL_SEV_DEBUG, int(severity)))
-        if sev > self.min_level:
+    def configure_logfile(self, template: str | Path | None) -> Path | None:
+        if not template or not str(template).strip():
+            return None
+        path = self._resolve_log_path(str(template))
+        try:
+            if path.parent and str(path.parent) not in ("", "."):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            self._log_file = path.open("a", encoding="utf-8", buffering=1)
+            self.log_path = path
+            return path
+        except OSError as exc:
+            err_line = f"{_hl_now_ts()} [ERROR] 無法建立或寫入日誌檔：{path}（{exc}）"
+            target = self._stream if self._stream is not None else sys.stdout
+            target.write(err_line + "\n")
+            if hasattr(target, "flush"):
+                target.flush()
+            raise SystemExit(2)
+
+    def close(self) -> None:
+        if self._log_file is not None:
+            try:
+                self._log_file.close()
+            except OSError:
+                pass
+            self._log_file = None
+
+    def _write_block(self, text: str) -> None:
+        payload = text + "\n"
+        if self._console_enabled:
+            target = self._stream if self._stream is not None else sys.stdout
+            target.write(payload)
+            if hasattr(target, "flush"):
+                target.flush()
+        if self._log_file is not None:
+            try:
+                self._log_file.write(payload)
+                self._log_file.flush()
+            except OSError:
+                pass
+
+    def emit(self, level: str, message: str, *, msgid: str = "-", sd: _hl_Mapping[str, _hl_Any] | None = None) -> None:
+        key = str(level).strip().lower()
+        if _HL_LEVEL_ORDER.get(key, 20) < self.min_level:
             return
-        target = self._stream if self._stream is not None else sys.stderr
-        target.write(self.format_line(sev, message, msgid=msgid, sd=sd) + "\n")
-        if hasattr(target, "flush"):
-            target.flush()
+        tag = _HL_TAG_MAP.get(key, "[INFO]")
+        clean_msg = self._redact(_HL_NL_RE.sub(" ", str(message)).strip())
+        self._write_block(f"{_hl_now_ts()} {tag} {clean_msg}")
 
-    def debug(self, message: str, *, msgid: str = "-", sd: _sl_Mapping[str, _sl_Any] | None = None) -> None:
-        self.emit(_SL_SEV_DEBUG, message, msgid=msgid, sd=sd)
+    def summary(self, title: str, lines: _hl_Iterable[str], *, level: str = "summary") -> None:
+        key = str(level).strip().lower()
+        if _HL_LEVEL_ORDER.get(key, 20) < self.min_level:
+            return
+        tag = _HL_TAG_MAP.get(key, "[SUMMARY]")
+        clean_title = self._redact(_HL_NL_RE.sub(" ", str(title)).strip())
+        body = [f"  {self._redact(_HL_NL_RE.sub(' ', str(ln)).rstrip())}" for ln in lines if str(ln).strip()]
+        block = "\n".join([f"{_hl_now_ts()} {tag} {clean_title}"] + body)
+        self._write_block(block)
 
-    def info(self, message: str, *, msgid: str = "-", sd: _sl_Mapping[str, _sl_Any] | None = None) -> None:
-        self.emit(_SL_SEV_INFO, message, msgid=msgid, sd=sd)
+    def debug(self, message: str, *, msgid: str = "-", sd: _hl_Mapping[str, _hl_Any] | None = None) -> None:
+        self.emit("debug", message)
 
-    def notice(self, message: str, *, msgid: str = "-", sd: _sl_Mapping[str, _sl_Any] | None = None) -> None:
-        self.emit(_SL_SEV_NOTICE, message, msgid=msgid, sd=sd)
+    def info(self, message: str, *, msgid: str = "-", sd: _hl_Mapping[str, _hl_Any] | None = None) -> None:
+        self.emit("info", message)
 
-    def warning(self, message: str, *, msgid: str = "-", sd: _sl_Mapping[str, _sl_Any] | None = None) -> None:
-        self.emit(_SL_SEV_WARNING, message, msgid=msgid, sd=sd)
+    def ok(self, message: str, *, msgid: str = "-", sd: _hl_Mapping[str, _hl_Any] | None = None) -> None:
+        self.emit("ok", message)
 
-    def error(self, message: str, *, msgid: str = "-", sd: _sl_Mapping[str, _sl_Any] | None = None) -> None:
-        self.emit(_SL_SEV_ERR, message, msgid=msgid, sd=sd)
+    def skip(self, message: str, *, msgid: str = "-", sd: _hl_Mapping[str, _hl_Any] | None = None) -> None:
+        self.emit("skip", message)
 
-    def critical(self, message: str, *, msgid: str = "-", sd: _sl_Mapping[str, _sl_Any] | None = None) -> None:
-        self.emit(_SL_SEV_CRIT, message, msgid=msgid, sd=sd)
+    def notice(self, message: str, *, msgid: str = "-", sd: _hl_Mapping[str, _hl_Any] | None = None) -> None:
+        self.emit("notice", message)
+
+    def warning(self, message: str, *, msgid: str = "-", sd: _hl_Mapping[str, _hl_Any] | None = None) -> None:
+        self.emit("warning", message)
+
+    def error(self, message: str, *, msgid: str = "-", sd: _hl_Mapping[str, _hl_Any] | None = None) -> None:
+        self.emit("error", message)
+
+    def critical(self, message: str, *, msgid: str = "-", sd: _hl_Mapping[str, _hl_Any] | None = None) -> None:
+        self.emit("critical", message)
 
 
-def add_log_level_arg(parser: _sl_Any, default: str = "info") -> None:
-    """Register standard --log-level argument on an argparse.ArgumentParser."""
+def add_log_level_arg(parser: _hl_Any, default: str = "info") -> None:
+    """註冊繁體中文 --log-level 與 --logfile 參數（--help 絕不寫入日誌檔）。"""
     parser.add_argument(
         "--log-level",
-        choices=_SL_LEVEL_CHOICES,
+        choices=_HL_LEVEL_CHOICES,
         default=default,
-        help=f"RFC 5424 console log level (stderr only, no log files; default: {default}).",
+        help=f"主控台與日誌檔輸出等級（預設：{default}）。",
     )
-# --- End inlined RFC 5424 console logger ---
+    parser.add_argument(
+        "--logfile",
+        default=None,
+        help="選填日誌檔路徑，支援 {program} 與 {timestamp}（例：logs/{program}_{timestamp}.log）；未指定則不寫檔。",
+    )
+# --- End inlined human-readable logger ---
 
-LOG = SyslogLogger("backup_conversation")
+LOG = HumanLogger("backup_conversation")
 
 
 def resolve_default_brain_dir() -> Path:
@@ -455,112 +508,125 @@ def main(argv: list[str] | None = None) -> int:
     default_dest_dir = resolve_default_dest_dir()
 
     parser = argparse.ArgumentParser(
-        description="Backup Antigravity conversation(s) to an offline folder."
+        description="將 Antigravity 對話備份為離線封存檔（.tar.gz）與可讀 Markdown 紀錄。"
     )
     parser.add_argument(
         "conversation_id",
         nargs="?",
-        help="Conversation ID to back up (defaults to $ANTIGRAVITY_CONVERSATION_ID).",
+        help="要備份的對話 ID（預設讀取環境變數 ANTIGRAVITY_CONVERSATION_ID）。",
     )
     parser.add_argument(
         "--all",
         action="store_true",
-        help="Back up all conversations found in the brain directory.",
+        help="備份來源目錄下的所有對話。",
     )
     parser.add_argument(
         "--list",
         action="store_true",
-        help="List available conversations and exit.",
+        help="列出現有對話清單後結束（不執行備份）。",
     )
     parser.add_argument(
         "--brain-dir",
         type=Path,
         default=default_brain_dir,
-        help=f"Source brain directory (default: {default_brain_dir}).",
+        help=f"來源對話 brain 目錄（預設：{default_brain_dir}）。",
     )
     parser.add_argument(
         "--dest",
         type=Path,
         default=default_dest_dir,
-        help=f"Backup destination directory (default: {default_dest_dir}).",
+        help=f"備份輸出目錄（預設：{default_dest_dir}）。",
     )
     parser.add_argument(
         "--no-tar",
         action="store_true",
-        help="Skip creating the full .tar.gz archive.",
+        help="略過產生 .tar.gz 完整封存檔。",
     )
     parser.add_argument(
         "--no-md",
         action="store_true",
-        help="Skip creating the readable Markdown transcript.",
+        help="略過產生可讀 Markdown 紀錄檔。",
     )
     parser.add_argument(
         "--include-tools",
         action="store_true",
-        help="Include collapsible tool calls/outputs in the Markdown transcript.",
+        help="於 Markdown 紀錄中保留可折疊的工具呼叫與輸出。",
     )
     add_log_level_arg(parser)
     args = parser.parse_args(argv)
     LOG.set_level(args.log_level)
+    if args.logfile:
+        LOG.configure_logfile(args.logfile)
+        LOG.info(f"日誌檔：{LOG.log_path}")
 
     conv_names = fetch_conversation_names()
 
-    if args.list:
-        convs = list_conversations(args.brain_dir)
-        if not convs:
-            LOG.notice(f"找不到任何對話：{args.brain_dir}", msgid="LIST_EMPTY")
+    try:
+        if args.list:
+            convs = list_conversations(args.brain_dir)
+            if not convs:
+                LOG.info(f"找不到任何對話：{args.brain_dir}")
+                return 0
+            lines = []
+            for conv_dir in convs:
+                ts, preview = get_conversation_preview(conv_dir)
+                name = conv_names.get(conv_dir.name, "(無標題)")
+                lines.append(f"{conv_dir.name}  {ts:<20}  {name:<22}  {preview}")
+            LOG.summary(f"對話清單彙整（共 {len(convs)} 筆）", lines)
             return 0
-        for conv_dir in convs:
-            ts, preview = get_conversation_preview(conv_dir)
-            name = conv_names.get(conv_dir.name, "(untitled)")
-            print(f"{conv_dir.name}  {ts:<20}  {name:<22}  {preview}")
-        return 0
 
-    if args.no_tar and args.no_md:
-        parser.error("Nothing to do when both --no-tar and --no-md are set.")
+        if args.no_tar and args.no_md:
+            LOG.error("同時指定 --no-tar 與 --no-md，無任何輸出項目可執行")
+            return 2
 
-    targets: list[Path] = []
-    if args.all:
-        targets = list_conversations(args.brain_dir)
-        if not targets:
-            LOG.error(f"找不到任何對話：{args.brain_dir}", msgid="NO_CONV")
-            return 1
-    else:
-        conv_id = args.conversation_id or os.environ.get("ANTIGRAVITY_CONVERSATION_ID")
-        if not conv_id:
-            parser.error(
-                "Provide a conversation_id, pass --all, or run with ANTIGRAVITY_CONVERSATION_ID set."
+        targets: list[Path] = []
+        if args.all:
+            targets = list_conversations(args.brain_dir)
+            if not targets:
+                LOG.error(f"找不到任何對話：{args.brain_dir}")
+                return 1
+        else:
+            conv_id = args.conversation_id or os.environ.get("ANTIGRAVITY_CONVERSATION_ID")
+            if not conv_id:
+                LOG.error("請指定對話 ID、加上 --all，或設定環境變數 ANTIGRAVITY_CONVERSATION_ID")
+                return 2
+            conv_dir = resolve_conversation_dir(args.brain_dir, conv_id)
+            if conv_dir is None or not conv_dir.is_dir():
+                LOG.error(f"找不到對話目錄：{args.brain_dir / conv_id}")
+                return 1
+            targets = [conv_dir]
+
+        LOG.info(f"開始備份 {len(targets)} 筆對話（目標目錄：{args.dest}）")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        total_files = 0
+        total_bytes = 0
+        for conv_dir in targets:
+            created = backup_one(
+                conv_dir=conv_dir,
+                dest_dir=args.dest,
+                stamp=stamp,
+                write_tar=not args.no_tar,
+                write_md=not args.no_md,
+                include_tools=args.include_tools,
+                conv_name=conv_names.get(conv_dir.name, ""),
             )
-        conv_dir = resolve_conversation_dir(args.brain_dir, conv_id)
-        if conv_dir is None or not conv_dir.is_dir():
-            LOG.error(f"找不到對話目錄：{args.brain_dir / conv_id}", msgid="DIR_MISSING", sd={"conv_id": conv_id})
-            return 1
-        targets = [conv_dir]
+            for path in created:
+                size = path.stat().st_size
+                LOG.ok(f"已儲存：{path}（{size:,} bytes）")
+                total_files += 1
+                total_bytes += size
 
-    LOG.info(f"開始備份 {len(targets)} 筆對話", msgid="START", sd={"count": len(targets), "dest": str(args.dest)})
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    total_files = 0
-    for conv_dir in targets:
-        created = backup_one(
-            conv_dir=conv_dir,
-            dest_dir=args.dest,
-            stamp=stamp,
-            write_tar=not args.no_tar,
-            write_md=not args.no_md,
-            include_tools=args.include_tools,
-            conv_name=conv_names.get(conv_dir.name, ""),
+        LOG.summary(
+            "備份完成彙整",
+            [
+                f"對話數量：{len(targets)} 筆",
+                f"產出檔案：{total_files} 個（合計 {total_bytes / 1024:.1f} KB）",
+                f"目標目錄：{args.dest}",
+            ],
         )
-        for path in created:
-            size = path.stat().st_size
-            LOG.info(f"已儲存：{path}（{size:,} bytes）", msgid="SAVED", sd={"bytes": size})
-            total_files += 1
-
-    LOG.notice(
-        f"備份完成，共 {len(targets)} 筆對話（{total_files} 個檔案）",
-        msgid="DONE",
-        sd={"conversations": len(targets), "files": total_files},
-    )
-    return 0
+        return 0
+    finally:
+        LOG.close()
 
 
 if __name__ == "__main__":

@@ -21,8 +21,9 @@ Zero third-party dependencies — built purely with the Python 3.10+ standard li
 - **Flexible output selection**: Export Markdown only (`--no-tar`) or archive only (`--no-md`).
 - **Automatic title lookup**: Queries the local Antigravity `ConversationService` when `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` are set, embedding sanitized conversation titles in folder and file names (falls back gracefully to ID-only naming when offline).
 - **Portable path discovery**: Automatically detects the Antigravity brain directory without hardcoded host paths.
-- **RFC 5424 console logging & security**:
-  - Emits structured single-line RFC 5424 logs strictly to `stderr` (no log files created), keeping `stdout` clean for `--list`.
+- **Human-readable Traditional Chinese logging & security**:
+  - Emits plain-text timestamped logs to `stdout` (`YYYY-MM-DD HH:MM:SS [LEVEL] ...`, no RFC 5424, no JSON), using tags `[DEBUG]`, `[INFO]`, `[OK]`, `[SKIP]`, `[WARNING]`, `[ERROR]`, and multi-line `[SUMMARY]`.
+  - Optional `--logfile` mirrors the exact same output to a file (supports `{program}` and `{timestamp}`, auto-creates parent directories, aborts with `[ERROR]` on permission failure; default writes no log file). `--help` is in Traditional Chinese and never writes log files.
   - Uses the local system timezone dynamically.
   - Automatically redacts `ANTIGRAVITY_CSRF_TOKEN` from logs.
   - Guards against path traversal in `conversation_id`.
@@ -77,7 +78,8 @@ python3 backup_conversation.py --brain-dir /path/to/brain --dest /path/to/backup
 | `--no-tar` | Skip creating the `_full.tar.gz` archive |
 | `--no-md` | Skip creating the `_transcript.md` Markdown file |
 | `--include-tools` | Include collapsible `<details>` blocks for tool calls and outputs in Markdown |
-| `--log-level LEVEL` | RFC 5424 log level on `stderr`: `debug`, `info` (default), `notice`, `warning`, `error`, `crit` |
+| `--log-level LEVEL` | Log verbosity on `stdout` and `--logfile`: `debug`, `info` (default), `notice`, `warning`, `error`, `crit` |
+| `--logfile PATH` | Optional log file path supporting `{program}` and `{timestamp}` (e.g. `logs/{program}_{timestamp}.log`); auto-creates parent directories. Omitted = no log file written. |
 
 > **Note:** Setting both `--no-tar` and `--no-md` at the same time results in an argument error.
 
@@ -122,7 +124,7 @@ ConversationBackup/
 
 ## Logging & Security
 
-- **stderr / stdout separation**: Operational logs are emitted to `stderr` in RFC 5424 single-line format; `--list` writes exclusively to `stdout` for easy piping/scripting.
+- **Unified `stdout` / `--logfile` logging**: Operational logs and `[SUMMARY]` blocks are emitted in plain-text Traditional Chinese to `stdout` and mirrored identically to `--logfile` when specified. `--help` never creates or writes a log file.
 - **No log files**: Nothing is written to disk except the requested backup archives and Markdown files.
 - **Credential safety**: `ANTIGRAVITY_CSRF_TOKEN` is registered with the logger's redactor and replaced with `<REDACTED>` if it ever appears in log output.
 - **Git safety**: `ConversationBackup/` is excluded in `.gitignore`.
